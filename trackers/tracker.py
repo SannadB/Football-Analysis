@@ -4,6 +4,7 @@ import pickle
 import os
 import sys
 import cv2
+import pandas as pd
 import numpy as np
 sys.path.append('../')
 from utils import get_center_of_bbox, get_bbox_width
@@ -13,6 +14,18 @@ class Tracker:
     def __init__(self, path):
         self.model = YOLO(path)
         self.tracker = sv.ByteTrack()
+
+    def interpolate_ball_positions(self, ball_positions):
+        ball_positions = [x.get(1, {}).get('bbox', []) for x in ball_positions]
+        df_ball_positions = pd.DataFrame(ball_positions, columns=['x1', 'y1', 'x2', 'y2'])
+
+        df_ball_positions = df_ball_positions.interpolate()
+        df_ball_positions = df_ball_positions.bfill()
+
+        ball_positions = [{1: {"bbox": x}} for x in df_ball_positions.to_numpy().tolist()]
+
+        return ball_positions
+
     
     def detect_frames(self, frames):
         batch_size = 20
@@ -143,7 +156,7 @@ class Tracker:
         return frame
 
 
-    def draw_annotations(self, frame, tracks):
+    def draw_annotations(self, frame, tracks, team_ball_control):
         output_video_frames = []
         for frame_num, frame in enumerate(frame):
             
@@ -153,13 +166,19 @@ class Tracker:
             referee_dict = tracks['referees'][frame_num]
 
             for track_id, player in player_dicts.items():
-                frame = self.draw_ellipse(frame, player['bbox'], (0, 0, 255), track_id)
+                color = player.get('team_color', (0, 0, 255))
+                frame = self.draw_ellipse(frame, player['bbox'], color, track_id)
+
+                if player.get('assigned', False):
+                    frame = self.draw_triangle(frame, player['bbox'], (0, 0, 255))
 
             for track_id, referee in referee_dict.items():
                 frame = self.draw_ellipse(frame, referee['bbox'], (0, 255, 255))
 
             for track_id, ball in ball_dict.items():
                 frame = self.draw_triangle(frame, ball['bbox'], (0, 255, 0))
+
+            frame = self.draw_ball_control(frame, team_ball_control)
 
             output_video_frames.append(frame)
         
